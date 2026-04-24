@@ -30,7 +30,7 @@ Client                                Server
 # Install dependencies
 npm install
 
-# Run unit tests (14 test cases)
+# Run unit tests (19 test cases)
 npm test
 
 # Start the demo server
@@ -50,7 +50,7 @@ src/
 └── test-client.ts      Generates real keypairs, signs events, fires requests
 
 test/
-└── middleware.test.ts  14 unit tests covering all verification checks
+└── middleware.test.ts  19 unit tests covering all verification checks + edge cases
 ```
 
 ## Security Checks Implemented
@@ -75,6 +75,8 @@ Only three production dependencies — all from Nostream's existing stack:
 | `express` | HTTP server framework |
 | `@noble/curves` | Schnorr signature verification (secp256k1) |
 | `@noble/hashes` | SHA-256 hashing |
+
+> **Note:** Nostream currently uses `@noble/secp256k1` v1.7.1 — the predecessor to `@noble/curves`. Both packages are authored by Paul Miller and use the same underlying math. In the actual Nostream integration, imports would use `secp256k1.schnorr.verify()` instead.
 
 ## Test Client Output
 

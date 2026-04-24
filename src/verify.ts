@@ -112,6 +112,10 @@ export function verifyNip98Event(
     return { ok: false, reason: `Invalid event kind: expected 27235, got ${event.kind}` }
   }
 
+  // NIP-98: "The content SHOULD be empty."
+  // We don't reject non-empty content because the spec uses SHOULD, not MUST.
+  // Clients that set content are technically non-conformant but not malicious.
+
   // 2. Timestamp freshness
   const now = Math.floor(Date.now() / 1000)
   const diff = Math.abs(now - event.created_at)
