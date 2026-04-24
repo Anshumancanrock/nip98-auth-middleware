@@ -5,7 +5,12 @@ const PORT = 3939
 const BASE_URL = `http://localhost:${PORT}`
 
 const app = express()
-app.use(express.json())
+app.use(express.json({
+  // Capture raw body for NIP-98 payload hash verification
+  verify: (req, _res, buf) => {
+    ;(req as any).rawBody = buf
+  },
+}))
 
 // ── Public routes (no auth) ──────────────────────────────────────
 
