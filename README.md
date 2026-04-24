@@ -2,7 +2,7 @@
 
 > Summer of Bitcoin 2026 — Competency Test for **Enterprise Provisioning & Access Engine** (Nostream)
 
-A standalone TypeScript implementation of [NIP-98](https://github.com/nostr-protocol/nips/blob/master/98.md) HTTP Auth as Express middleware. Parses the `Authorization: Nostr <base64>` header, decodes the kind 27235 event, and mathematically verifies the Schnorr signature against the request URL/method.
+A standalone TypeScript implementation of [NIP-98](https://github.com/nostr-protocol/nips/blob/master/98.md) HTTP Auth as Express middleware. Parses the `Authorization: Nostr <base64>` header, decodes the kind 27235 event, and verifies the Schnorr signature against the request URL/method.
 
 ## What It Does
 
@@ -30,7 +30,7 @@ Client                                Server
 # Install dependencies
 npm install
 
-# Run unit tests (19 test cases)
+# Run unit tests (30 test cases)
 npm test
 
 # Start the demo server
@@ -50,7 +50,7 @@ src/
 └── test-client.ts      Generates real keypairs, signs events, fires requests
 
 test/
-└── middleware.test.ts  19 unit tests covering all verification checks + edge cases
+└── middleware.test.ts  30 unit tests covering all verification checks + edge cases
 ```
 
 ## Security Checks Implemented
@@ -65,6 +65,8 @@ test/
 | 6 | Valid Schnorr signature | Forging events with someone else's pubkey |
 | 7 | Event id not previously seen | Replay attacks within the time window |
 | 8 | `"payload"` hash matches body (POST/PUT) | Swapping the request body after signing |
+| 9 | `created_at` is a non-negative integer | Malformed timestamps (NaN/float bypass) |
+| 10 | Tag elements are arrays of strings | Type-confusion attacks via malformed tags |
 
 ## Dependencies
 
@@ -77,6 +79,8 @@ Only three production dependencies — all from Nostream's existing stack:
 | `@noble/hashes` | SHA-256 hashing |
 
 > **Note:** Nostream currently uses `@noble/secp256k1` v1.7.1 — the predecessor to `@noble/curves`. Both packages are authored by Paul Miller and use the same underlying math. In the actual Nostream integration, imports would use `secp256k1.schnorr.verify()` instead.
+
+The server captures raw body bytes via Express's `verify` callback so payload hashes match what the client signed regardless of JSON formatting.
 
 ## Test Client Output
 

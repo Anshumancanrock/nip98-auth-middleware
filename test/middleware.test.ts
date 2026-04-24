@@ -202,6 +202,80 @@ describe('verifyNip98Event', () => {
     expect(result.ok).toBe(false)
     expect(result.reason).toContain('Missing "payload" tag')
   })
+
+  it('accepts event with created_at slightly in the future (clock skew)', () => {
+    const event = createSignedEvent(privKey, pubKey, {
+      created_at: Math.floor(Date.now() / 1000) + 30,
+    })
+    const result = verifyNip98Event(event, url, method, undefined, 60)
+
+    expect(result.ok).toBe(true)
+  })
+
+  it('rejects event with created_at too far in the future', () => {
+    const event = createSignedEvent(privKey, pubKey, {
+      created_at: Math.floor(Date.now() / 1000) + 120,
+    })
+    const result = verifyNip98Event(event, url, method, undefined, 60)
+
+    expect(result.ok).toBe(false)
+    expect(result.reason).toContain('expired')
+  })
+
+  it('rejects signature from a different keypair (cross-key forgery)', () => {
+    const { privKey: attackerPriv } = generateKeypair()
+    // Event claims to be from pubKey but is signed by attackerPriv
+    const event = createSignedEvent(attackerPriv, pubKey)
+    const result = verifyNip98Event(event, url, method)
+
+    expect(result.ok).toBe(false)
+  })
+
+  it('rejects non-integer created_at', () => {
+    const event = createSignedEvent(privKey, pubKey)
+    ;(event as any).created_at = 1700000000.5
+    const result = verifyNip98Event(event, url, method)
+
+    expect(result.ok).toBe(false)
+    expect(result.reason).toContain('created_at')
+  })
+
+  it('rejects negative created_at', () => {
+    const event = createSignedEvent(privKey, pubKey)
+    ;(event as any).created_at = -1
+    const result = verifyNip98Event(event, url, method)
+
+    expect(result.ok).toBe(false)
+    expect(result.reason).toContain('created_at')
+  })
+
+  it('matches method case-insensitively', () => {
+    const event = createSignedEvent(privKey, pubKey, {
+      tags: [
+        ['u', url],
+        ['method', 'get'],
+      ],
+    })
+    const result = verifyNip98Event(event, url, 'GET')
+
+    expect(result.ok).toBe(true)
+  })
+
+  it('accepts GET without payload tag even when no body hash provided', () => {
+    const event = createSignedEvent(privKey, pubKey)
+    const result = verifyNip98Event(event, url, method, undefined)
+
+    expect(result.ok).toBe(true)
+  })
+
+  it('rejects truncated signature', () => {
+    const event = createSignedEvent(privKey, pubKey)
+    event.sig = event.sig.slice(0, 64) // half-length
+    const result = verifyNip98Event(event, url, method)
+
+    expect(result.ok).toBe(false)
+    expect(result.reason).toContain('Invalid signature')
+  })
 })
 
 describe('decodeAuthHeader', () => {
@@ -241,6 +315,48 @@ describe('decodeAuthHeader', () => {
     // This is valid JSON but not a valid Nostr event — missing tags, sig, etc.
     const partial = { id: 'abc', kind: 27235 }
     const encoded = 'Nostr ' + Buffer.from(JSON.stringify(partial)).toString('base64')
+    expect(decodeAuthHeader(encoded)).toBeNull()
+  })
+
+  it('returns null for event with non-string tag elements', () => {
+    const badEvent = {
+      id: 'a'.repeat(64),
+      pubkey: 'b'.repeat(64),
+      created_at: 1700000000,
+      kind: 27235,
+      tags: [['u', 123]],
+      content: '',
+      sig: 'c'.repeat(128),
+    }
+    const encoded = 'Nostr ' + Buffer.from(JSON.stringify(badEvent)).toString('base64')
+    expect(decodeAuthHeader(encoded)).toBeNull()
+  })
+
+  it('returns null for lowercase "nostr" scheme', () => {
+    const event = {
+      id: 'a'.repeat(64),
+      pubkey: 'b'.repeat(64),
+      created_at: 1700000000,
+      kind: 27235,
+      tags: [['u', 'http://example.com'], ['method', 'GET']],
+      content: '',
+      sig: 'c'.repeat(128),
+    }
+    const encoded = 'nostr ' + Buffer.from(JSON.stringify(event)).toString('base64')
+    expect(decodeAuthHeader(encoded)).toBeNull()
+  })
+
+  it('returns null for tags that are not arrays', () => {
+    const badEvent = {
+      id: 'a'.repeat(64),
+      pubkey: 'b'.repeat(64),
+      created_at: 1700000000,
+      kind: 27235,
+      tags: ['not-an-array'],
+      content: '',
+      sig: 'c'.repeat(128),
+    }
+    const encoded = 'Nostr ' + Buffer.from(JSON.stringify(badEvent)).toString('base64')
     expect(decodeAuthHeader(encoded)).toBeNull()
   })
 })
