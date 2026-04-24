@@ -206,12 +206,21 @@ describe('verifyNip98Event', () => {
 
 describe('decodeAuthHeader', () => {
   it('decodes a valid Nostr base64 header', () => {
-    const event = { kind: 27235, content: 'test' }
+    const event = {
+      id: 'a'.repeat(64),
+      pubkey: 'b'.repeat(64),
+      created_at: 1700000000,
+      kind: 27235,
+      tags: [['u', 'http://example.com'], ['method', 'GET']],
+      content: '',
+      sig: 'c'.repeat(128),
+    }
     const encoded = 'Nostr ' + Buffer.from(JSON.stringify(event)).toString('base64')
 
     const decoded = decodeAuthHeader(encoded)
     expect(decoded).not.toBeNull()
     expect(decoded!.kind).toBe(27235)
+    expect(decoded!.pubkey).toBe('b'.repeat(64))
   })
 
   it('returns null for missing "Nostr" prefix', () => {
@@ -226,5 +235,12 @@ describe('decodeAuthHeader', () => {
 
   it('returns null for empty header', () => {
     expect(decodeAuthHeader('')).toBeNull()
+  })
+
+  it('returns null for valid base64 JSON missing required fields', () => {
+    // This is valid JSON but not a valid Nostr event — missing tags, sig, etc.
+    const partial = { id: 'abc', kind: 27235 }
+    const encoded = 'Nostr ' + Buffer.from(JSON.stringify(partial)).toString('base64')
+    expect(decodeAuthHeader(encoded)).toBeNull()
   })
 })

@@ -175,6 +175,27 @@ export function verifyNip98Event(
 }
 
 /**
+ * Type guard: verify that a parsed JSON value has the shape of a Nostr event.
+ *
+ * We check every field required for verification so that downstream code
+ * can safely access properties without risking a TypeError on malicious input.
+ */
+function isEventShaped(v: unknown): v is Nip98Event {
+  if (typeof v !== 'object' || v === null) return false
+  const o = v as Record<string, unknown>
+
+  return (
+    typeof o.id === 'string' &&
+    typeof o.pubkey === 'string' &&
+    typeof o.created_at === 'number' &&
+    typeof o.kind === 'number' &&
+    typeof o.content === 'string' &&
+    typeof o.sig === 'string' &&
+    Array.isArray(o.tags)
+  )
+}
+
+/**
  * Decode the base64-encoded NIP-98 event from the Authorization header.
  *
  * Expected format: "Nostr <base64>"
@@ -192,8 +213,10 @@ export function decodeAuthHeader(header: string): Nip98Event | null {
 
   try {
     const json = Buffer.from(token, 'base64').toString('utf-8')
-    return JSON.parse(json) as Nip98Event
+    const parsed: unknown = JSON.parse(json)
+    return isEventShaped(parsed) ? parsed : null
   } catch {
     return null
   }
 }
+
