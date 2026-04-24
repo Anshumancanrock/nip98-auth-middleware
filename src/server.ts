@@ -28,7 +28,7 @@ app.use('/api/admin', nip98Middleware({ baseUrl: BASE_URL }))
 app.get('/api/admin/stats', (req, res) => {
   res.json({
     message: 'Authenticated successfully',
-    pubkey: (req as any).pubkey,
+    pubkey: req.pubkey,
     stats: {
       connectedClients: 42,
       eventsStored: 128_456,
@@ -40,7 +40,7 @@ app.get('/api/admin/stats', (req, res) => {
 app.post('/api/admin/settings', (req, res) => {
   res.json({
     message: 'Settings updated',
-    pubkey: (req as any).pubkey,
+    pubkey: req.pubkey,
     received: req.body,
   })
 })

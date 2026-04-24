@@ -24,6 +24,15 @@ export interface VerificationResult {
   reason?: string
 }
 
+const HEX_RE = /^[0-9a-f]+$/
+
+/**
+ * Validate that a string is lowercase hex of the expected byte-length.
+ */
+function isValidHex(value: string, bytes: number): boolean {
+  return value.length === bytes * 2 && HEX_RE.test(value)
+}
+
 /**
  * Serialise a Nostr event into the canonical JSON array used for
  * id/signature computation (NIP-01).
@@ -87,6 +96,17 @@ export function verifyNip98Event(
   bodyHash?: string,
   windowSeconds = 60,
 ): VerificationResult {
+  // 0. Field format validation
+  if (!isValidHex(event.pubkey, 32)) {
+    return { ok: false, reason: 'Invalid pubkey: must be 64-char lowercase hex' }
+  }
+  if (!isValidHex(event.id, 32)) {
+    return { ok: false, reason: 'Invalid event id: must be 64-char lowercase hex' }
+  }
+  if (!isValidHex(event.sig, 64)) {
+    return { ok: false, reason: 'Invalid signature: must be 128-char lowercase hex' }
+  }
+
   // 1. Kind check
   if (event.kind !== 27235) {
     return { ok: false, reason: `Invalid event kind: expected 27235, got ${event.kind}` }
@@ -137,8 +157,12 @@ export function verifyNip98Event(
   }
 
   // 7. Payload hash (for POST/PUT/PATCH bodies)
+  //    NIP-98 requires the payload tag when a body is present.
   const payloadTag = getTagValue(event, 'payload')
-  if (payloadTag && bodyHash) {
+  if (bodyHash) {
+    if (!payloadTag) {
+      return { ok: false, reason: 'Missing "payload" tag for request with body' }
+    }
     if (payloadTag !== bodyHash) {
       return {
         ok: false,
@@ -156,13 +180,18 @@ export function verifyNip98Event(
  * Expected format: "Nostr <base64>"
  */
 export function decodeAuthHeader(header: string): Nip98Event | null {
-  const parts = header.split(' ')
-  if (parts.length !== 2 || parts[0] !== 'Nostr') {
+  // Split on the first space only — the base64 portion is everything after.
+  const spaceIdx = header.indexOf(' ')
+  if (spaceIdx === -1) return null
+
+  const scheme = header.slice(0, spaceIdx)
+  const token = header.slice(spaceIdx + 1)
+  if (scheme !== 'Nostr' || !token) {
     return null
   }
 
   try {
-    const json = Buffer.from(parts[1], 'base64').toString('utf-8')
+    const json = Buffer.from(token, 'base64').toString('utf-8')
     return JSON.parse(json) as Nip98Event
   } catch {
     return null

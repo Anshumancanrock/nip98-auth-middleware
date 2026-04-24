@@ -167,6 +167,41 @@ describe('verifyNip98Event', () => {
     expect(result.ok).toBe(true)
     expect(result.pubkey).toBe(pubKey)
   })
+
+  it('rejects malformed pubkey (not valid hex)', () => {
+    const event = createSignedEvent(privKey, pubKey)
+    event.pubkey = 'ZZZZ' + event.pubkey.slice(4) // inject non-hex
+    const result = verifyNip98Event(event, url, method)
+
+    expect(result.ok).toBe(false)
+    expect(result.reason).toContain('Invalid pubkey')
+  })
+
+  it('rejects short event id', () => {
+    const event = createSignedEvent(privKey, pubKey)
+    event.id = 'abcd' // too short
+    const result = verifyNip98Event(event, url, method)
+
+    expect(result.ok).toBe(false)
+    expect(result.reason).toContain('Invalid event id')
+  })
+
+  it('rejects POST with body but missing payload tag', () => {
+    const body = JSON.stringify({ key: 'value' })
+    const bodyHash = bytesToHex(sha256(new TextEncoder().encode(body)))
+
+    const event = createSignedEvent(privKey, pubKey, {
+      tags: [
+        ['u', url],
+        ['method', 'POST'],
+        // no payload tag!
+      ],
+    })
+    const result = verifyNip98Event(event, url, 'POST', bodyHash)
+
+    expect(result.ok).toBe(false)
+    expect(result.reason).toContain('Missing "payload" tag')
+  })
 })
 
 describe('decodeAuthHeader', () => {

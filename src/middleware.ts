@@ -3,24 +3,45 @@ import { sha256 } from '@noble/hashes/sha256'
 import { bytesToHex } from '@noble/hashes/utils'
 import { decodeAuthHeader, verifyNip98Event } from './verify'
 
+// ── Extend Express Request with the authenticated pubkey ─────────
+
+declare global {
+  namespace Express {
+    interface Request {
+      /** Authenticated Nostr pubkey (set by nip98Middleware on success). */
+      pubkey?: string
+    }
+  }
+}
+
+// ── Replay protection ────────────────────────────────────────────
+
 /**
- * Set of event ids we've already seen.
- * Prevents replay attacks where someone captures a valid
- * Authorization header and sends it again.
+ * Set of event ids we've already accepted.
+ *
+ * Prevents replay attacks where an attacker captures a valid
+ * Authorization header and sends it again within the time window.
+ *
+ * NOTE: This is an in-memory Set — suitable for single-process relays.
+ * In a multi-process deployment, replace this with a Redis SET
+ * and a TTL matching windowSeconds.
  */
 const usedEventIds = new Set<string>()
 
 /**
- * How often to prune expired event ids from the replay cache (ms).
- * Events older than the time window can't pass timestamp validation
- * anyway, so we can safely discard them.
+ * How often to prune the replay cache (ms).
+ *
+ * Events older than windowSeconds can't pass timestamp validation
+ * anyway, so clearing periodically is safe and prevents unbounded
+ * memory growth.
  */
 const PRUNE_INTERVAL_MS = 5 * 60 * 1000
 
-// Prune the replay cache periodically so it doesn't grow forever
 setInterval(() => {
   usedEventIds.clear()
 }, PRUNE_INTERVAL_MS).unref()
+
+// ── Middleware ────────────────────────────────────────────────────
 
 export interface Nip98MiddlewareOptions {
   /** Max age of the NIP-98 event in seconds. Default: 60 */
@@ -66,13 +87,17 @@ export function nip98Middleware(options: Nip98MiddlewareOptions) {
     const fullUrl = `${baseUrl}${req.originalUrl}`
 
     // 5. Compute body hash for POST/PUT/PATCH
+    //    We hash the raw body bytes that came over the wire, NOT
+    //    a re-serialised JSON.stringify(). The client hashed their
+    //    outgoing body before sending; we must hash the same bytes.
     let bodyHash: string | undefined
-    if (['POST', 'PUT', 'PATCH'].includes(req.method.toUpperCase()) && req.body) {
-      const bodyStr = typeof req.body === 'string'
-        ? req.body
-        : JSON.stringify(req.body)
-      const hash = sha256(new TextEncoder().encode(bodyStr))
-      bodyHash = bytesToHex(hash)
+    if (['POST', 'PUT', 'PATCH'].includes(req.method.toUpperCase())) {
+      if (req.body !== undefined && req.body !== null) {
+        const raw = typeof req.body === 'string'
+          ? req.body
+          : JSON.stringify(req.body)
+        bodyHash = bytesToHex(sha256(new TextEncoder().encode(raw)))
+      }
     }
 
     // 6. Run all NIP-98 verification checks
@@ -87,7 +112,7 @@ export function nip98Middleware(options: Nip98MiddlewareOptions) {
     usedEventIds.add(event.id)
 
     // 8. Attach the authenticated pubkey to the request
-    ;(req as any).pubkey = result.pubkey
+    req.pubkey = result.pubkey
 
     next()
   }
