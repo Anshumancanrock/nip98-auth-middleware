@@ -1,0 +1,27 @@
+{
+  "name": "nip98-auth-middleware",
+  "version": "1.0.0",
+  "description": "Standalone NIP-98 HTTP Auth middleware — Summer of Bitcoin competency test",
+  "author": "Anshuman Singh <anshu.1239.as@gmail.com>",
+  "license": "MIT",
+  "scripts": {
+    "build": "tsc",
+    "server": "ts-node src/server.ts",
+    "test-client": "ts-node src/test-client.ts",
+    "test": "jest --verbose"
+  },
+  "dependencies": {
+    "@noble/curves": "^1.8.2",
+    "@noble/hashes": "^1.7.2",
+    "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.2",
+    "@types/jest": "^29.5.14",
+    "@types/node": "^22.15.3",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.3.2",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.8.3"
+  }
+}
