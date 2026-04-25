@@ -1,125 +1,114 @@
 # NIP-98 HTTP Auth Middleware
 
-> Summer of Bitcoin 2026 — Competency Test for **Enterprise Provisioning & Access Engine** (Nostream)
+> Competency test for the **Enterprise Provisioning & Access Engine** project — Summer of Bitcoin 2026
 
-A standalone TypeScript implementation of [NIP-98](https://github.com/nostr-protocol/nips/blob/master/98.md) HTTP Auth as Express middleware. Parses the `Authorization: Nostr <base64>` header, decodes the kind 27235 event, and verifies the Schnorr signature against the request URL/method.
+Standalone TypeScript middleware that verifies [NIP-98](https://github.com/nostr-protocol/nips/blob/master/98.md) HTTP Auth headers. Decodes the base64 event, checks kind/timestamp/URL/method, verifies the Schnorr signature, and rejects replays.
 
-## What It Does
-
-```
-Client                                Server
-  │                                     │
-  │  GET /api/admin/stats               │
-  │  Authorization: Nostr <base64>  ──► │
-  │                                     │  1. Decode base64 → JSON event
-  │                                     │  2. Verify kind === 27235
-  │                                     │  3. Check created_at within ±60s
-  │                                     │  4. Match "u" tag against request URL
-  │                                     │  5. Match "method" tag against HTTP method
-  │                                     │  6. Verify event id = SHA-256(canonical)
-  │                                     │  7. Verify Schnorr signature
-  │                                     │  8. Check for replay (same event id)
-  │                                     │
-  │  ◄── 200 OK { pubkey: "abc..." }    │   (all checks passed)
-  │  ◄── 401 Unauthorized { error }     │   (any check failed)
-```
-
-## Quick Start
+## Setup
 
 ```bash
-# Install dependencies
 npm install
-
-# Run unit tests (30 test cases)
-npm test
-
-# Start the demo server
-npm run server
-
-# In another terminal — send authenticated requests
-npm run test-client
+npm test          # 30 tests
+npm run server    # starts demo on :3939
+npm run test-client  # hits the server with real signed events
 ```
 
-## Project Structure
+## How it works
+
+Client sends `Authorization: Nostr <base64>` → middleware decodes the kind 27235 event → runs through these checks in order:
+
+1. pubkey/id/sig are valid hex (cheap, fails fast)
+2. `kind === 27235`
+3. `created_at` within ±60s (handles clock skew in both directions)
+4. `u` tag matches the request URL
+5. `method` tag matches the HTTP method (case-insensitive)
+6. Event id = SHA-256 of the NIP-01 canonical serialisation
+7. Schnorr signature is valid
+8. Event id hasn't been seen before (replay protection)
+9. `payload` tag matches SHA-256 of the request body (POST/PUT/PATCH only)
+
+If everything passes, `req.pubkey` is set and `next()` is called. Otherwise it returns 401.
+
+## Files
 
 ```
-src/
-├── verify.ts          Core NIP-98 verification logic (Schnorr, timestamps, URL/method matching)
-├── middleware.ts       Express middleware wrapper (replay protection, body hashing)
-├── server.ts           Demo server with public and protected routes
-└── test-client.ts      Generates real keypairs, signs events, fires requests
-
-test/
-└── middleware.test.ts  30 unit tests covering all verification checks + edge cases
+src/verify.ts        - all the verification logic, no framework deps
+src/middleware.ts     - Express wrapper, replay cache, body hashing
+src/server.ts        - demo server with public + protected routes
+src/test-client.ts   - generates keypairs, signs events, sends requests
+src/generate-curl.ts - generates curl commands for manual testing
+test/middleware.test.ts - 30 tests
 ```
 
-## Security Checks Implemented
+## Replay protection
 
-| # | Check | What it prevents |
-|---|---|---|
-| 1 | `kind === 27235` | Using a random Nostr event as auth |
-| 2 | `created_at` within ±60s | Replaying old captured headers |
-| 3 | `"u"` tag matches request URL | Using auth signed for a different endpoint |
-| 4 | `"method"` tag matches HTTP method | Using a GET auth for a POST request |
-| 5 | Event id = SHA-256(canonical) | Tampering with event fields after signing |
-| 6 | Valid Schnorr signature | Forging events with someone else's pubkey |
-| 7 | Event id not previously seen | Replay attacks within the time window |
-| 8 | `"payload"` hash matches body (POST/PUT) | Swapping the request body after signing |
-| 9 | `created_at` is a non-negative integer | Malformed timestamps (NaN/float bypass) |
-| 10 | Tag elements are arrays of strings | Type-confusion attacks via malformed tags |
+Uses a `Map<string, number>` — event id → expiration timestamp. Events are cached until `created_at + windowSeconds` passes, then pruned every 60s. This avoids the boundary-window bug you'd get from blindly clearing a Set on an interval.
+
+For multi-process deployments, swap with Redis + TTL key.
 
 ## Dependencies
 
-Only three production dependencies — all from Nostream's existing stack:
+Just `express`, `@noble/curves`, and `@noble/hashes` — same `@noble` family Nostream already uses. Nostream has `@noble/secp256k1` v1.7.1 (the older package), so in the real integration the import would be `secp256k1.schnorr.verify()` instead of `schnorr.verify()`. Same math, different package name.
 
-| Package | Purpose |
-|---|---|
-| `express` | HTTP server framework |
-| `@noble/curves` | Schnorr signature verification (secp256k1) |
-| `@noble/hashes` | SHA-256 hashing |
+The server uses Express's `verify` callback to capture raw body bytes so the payload hash matches what the client actually signed, regardless of how Express reformats the JSON.
 
-> **Note:** Nostream currently uses `@noble/secp256k1` v1.7.1 — the predecessor to `@noble/curves`. Both packages are authored by Paul Miller and use the same underlying math. In the actual Nostream integration, imports would use `secp256k1.schnorr.verify()` instead.
-
-The server captures raw body bytes via Express's `verify` callback so payload hashes match what the client signed regardless of JSON formatting.
-
-## Test Client Output
+## Tests
 
 ```
-  NIP-98 Auth Test Client
-  ──────────────────────
-  Generated keypair:
-    pubkey: 3bf0c63...
+$ npm test
 
-  ── Test 1: GET /api/admin/stats without auth
-     Status: 401
+PASS test/middleware.test.ts
+  verifyNip98Event
+    ✓ accepts a valid NIP-98 event
+    ✓ rejects wrong event kind
+    ✓ rejects expired events
+    ✓ rejects URL mismatch
+    ✓ rejects method mismatch
+    ✓ rejects missing "u" tag
+    ✓ rejects missing "method" tag
+    ✓ rejects tampered event id
+    ✓ rejects invalid signature
+    ✓ rejects payload hash mismatch for POST body
+    ✓ accepts valid POST with correct payload hash
+    ✓ rejects malformed pubkey (not valid hex)
+    ✓ rejects short event id
+    ✓ rejects POST with body but missing payload tag
+    ✓ accepts event with created_at slightly in the future (clock skew)
+    ✓ rejects event with created_at too far in the future
+    ✓ rejects signature from a different keypair (cross-key forgery)
+    ✓ rejects non-integer created_at
+    ✓ rejects negative created_at
+    ✓ matches method case-insensitively
+    ✓ accepts GET without payload tag even when no body hash provided
+    ✓ rejects truncated signature
+  decodeAuthHeader
+    ✓ decodes a valid Nostr base64 header
+    ✓ returns null for missing "Nostr" prefix
+    ✓ returns null for invalid base64
+    ✓ returns null for empty header
+    ✓ returns null for valid base64 JSON missing required fields
+    ✓ returns null for event with non-string tag elements
+    ✓ returns null for lowercase "nostr" scheme
+    ✓ returns null for tags that are not arrays
 
-  ── Test 2: GET /api/admin/stats with valid NIP-98 auth
-     Status: 200
-
-  ── Test 3: POST /api/admin/settings with valid NIP-98 auth + payload
-     Status: 200
-
-  ── Test 4: Replay attack — reuse the GET event from Test 2
-     Status: 401
-
-  ── Test 5: Auth signed for wrong URL
-     Status: 401
-
-  ── Results: 5/5 tests passed
-  ✅ All tests passed!
+Tests: 30 passed, 30 total
 ```
 
-## How This Relates to the Proposal
+## Local Nostream setup
 
-This middleware is a standalone proof-of-concept for **Phase 4 (NIP-98 Admin API)** of my Summer of Bitcoin proposal. In the actual Nostream implementation, this same verification logic will protect admin routes like:
+I run Nostream locally with `docker compose up -d` — Postgres, Redis, migrations, and the relay all come up. NIP-11 endpoint confirms it:
 
-- `GET /api/admin/members` — list relay members and their tiers
-- `POST /api/admin/tiers` — create/update membership tiers
-- `PUT /api/admin/config` — hot-reload relay configuration
+```
+$ curl -s -H "Accept: application/nostr+json" http://localhost:8008
 
-## Author
+{"name":"nostream.your-domain.com","supported_nips":[1,2,4,9,11,12,15,16,20,22,28,33,40],"version":"2.1.0","limitation":{"auth_required":false,"payment_required":false}}
+```
 
-**Anshuman Singh** — [@Anshumancanrock](https://github.com/Anshumancanrock)
+I've been using this setup for all my Nostream contributions — [10 merged PRs](https://github.com/cameri/nostream/pulls?q=is%3Apr+author%3AAnshumancanrock+is%3Amerged) so far.
+
+## Context
+
+This is the standalone proof-of-concept for Phase 4 of my proposal. In the actual Nostream integration, this verification logic protects admin routes (`/api/admin/members`, `/api/admin/tiers`, `/api/admin/config`).
 
 ## License
 

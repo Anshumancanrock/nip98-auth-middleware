@@ -5,16 +5,12 @@ import http from 'http'
 
 const SERVER_URL = 'http://localhost:3939'
 
-// ── Helpers ──────────────────────────────────────────────────────
-
-/** Generate a random Nostr keypair. */
 function generateKeypair() {
   const privKey = schnorr.utils.randomPrivateKey()
   const pubKey = bytesToHex(schnorr.getPublicKey(privKey))
   return { privKey, pubKey }
 }
 
-/** Build and sign a NIP-98 event (kind 27235). */
 function createNip98Event(
   privKey: Uint8Array,
   pubKey: string,
@@ -38,22 +34,17 @@ function createNip98Event(
     content: '',
   }
 
-  // Canonical serialisation → SHA-256 → event id
   const serialised = JSON.stringify([0, event.pubkey, event.created_at, event.kind, event.tags, event.content])
   const id = bytesToHex(sha256(new TextEncoder().encode(serialised)))
-
-  // Schnorr signature over the event id
   const sig = bytesToHex(schnorr.sign(id, privKey))
 
   return { ...event, id, sig }
 }
 
-/** Base64-encode the event for the Authorization header. */
 function encodeAuthHeader(event: object): string {
   return 'Nostr ' + Buffer.from(JSON.stringify(event)).toString('base64')
 }
 
-/** Simple HTTP request helper that returns a promise. */
 function request(
   method: string,
   url: string,
@@ -85,37 +76,27 @@ function request(
   })
 }
 
-// ── Main ─────────────────────────────────────────────────────────
-
 async function main() {
   const { privKey, pubKey } = generateKeypair()
 
-  console.log('\n  NIP-98 Auth Test Client')
-  console.log('  ──────────────────────')
-  console.log(`  Generated keypair:`)
-  console.log(`    pubkey: ${pubKey}`)
-  console.log()
+  console.log(`\ngenerated keypair: ${pubKey}\n`)
 
-  // ── Test 1: GET without auth (should fail) ───────────────────
-  console.log('  ── Test 1: GET /api/admin/stats without auth')
+  // Test 1: no auth
+  console.log('test 1: GET /api/admin/stats (no auth)')
   const r1 = await request('GET', `${SERVER_URL}/api/admin/stats`, {})
-  console.log(`     Status: ${r1.status}`)
-  console.log(`     Body:   ${r1.data}`)
-  console.log()
+  console.log(`  -> ${r1.status} ${r1.data}\n`)
 
-  // ── Test 2: GET with valid NIP-98 auth ────────────────────────
-  console.log('  ── Test 2: GET /api/admin/stats with valid NIP-98 auth')
+  // Test 2: valid GET with NIP-98
+  console.log('test 2: GET /api/admin/stats (valid NIP-98 auth)')
   const getUrl = `${SERVER_URL}/api/admin/stats`
   const getEvent = createNip98Event(privKey, pubKey, getUrl, 'GET')
   const r2 = await request('GET', getUrl, {
     Authorization: encodeAuthHeader(getEvent),
   })
-  console.log(`     Status: ${r2.status}`)
-  console.log(`     Body:   ${r2.data}`)
-  console.log()
+  console.log(`  -> ${r2.status} ${r2.data}\n`)
 
-  // ── Test 3: POST with valid NIP-98 auth + payload hash ────────
-  console.log('  ── Test 3: POST /api/admin/settings with valid NIP-98 auth + payload')
+  // Test 3: valid POST with payload hash
+  console.log('test 3: POST /api/admin/settings (valid NIP-98 auth + payload hash)')
   const postUrl = `${SERVER_URL}/api/admin/settings`
   const postBody = JSON.stringify({ maxEventSize: 65536 })
   const postBodyHash = bytesToHex(sha256(new TextEncoder().encode(postBody)))
@@ -123,50 +104,32 @@ async function main() {
   const r3 = await request('POST', postUrl, {
     Authorization: encodeAuthHeader(postEvent),
   }, postBody)
-  console.log(`     Status: ${r3.status}`)
-  console.log(`     Body:   ${r3.data}`)
-  console.log()
+  console.log(`  -> ${r3.status} ${r3.data}\n`)
 
-  // ── Test 4: Replay attack (reuse same event) ─────────────────
-  console.log('  ── Test 4: Replay attack — reuse the GET event from Test 2')
+  // Test 4: replay attack
+  console.log('test 4: replay attack (reuse GET event from test 2)')
   const r4 = await request('GET', getUrl, {
     Authorization: encodeAuthHeader(getEvent),
   })
-  console.log(`     Status: ${r4.status}`)
-  console.log(`     Body:   ${r4.data}`)
-  console.log()
+  console.log(`  -> ${r4.status} ${r4.data}\n`)
 
-  // ── Test 5: Wrong URL ─────────────────────────────────────────
-  console.log('  ── Test 5: Auth signed for wrong URL')
+  // Test 5: wrong URL
+  console.log('test 5: auth signed for wrong URL')
   const wrongUrlEvent = createNip98Event(privKey, pubKey, 'http://localhost:3939/wrong', 'GET')
   const r5 = await request('GET', getUrl, {
     Authorization: encodeAuthHeader(wrongUrlEvent),
   })
-  console.log(`     Status: ${r5.status}`)
-  console.log(`     Body:   ${r5.data}`)
-  console.log()
+  console.log(`  -> ${r5.status} ${r5.data}\n`)
 
-  // ── Summary ───────────────────────────────────────────────────
-  const passed = [
-    r1.status === 401,
-    r2.status === 200,
-    r3.status === 200,
-    r4.status === 401,
-    r5.status === 401,
-  ]
-  const total = passed.length
-  const ok = passed.filter(Boolean).length
-  console.log(`  ── Results: ${ok}/${total} tests passed`)
-  if (ok === total) {
-    console.log('  ✅ All tests passed!\n')
-  } else {
-    console.log('  ❌ Some tests failed.\n')
-    process.exit(1)
-  }
+  // Summary
+  const results = [r1.status === 401, r2.status === 200, r3.status === 200, r4.status === 401, r5.status === 401]
+  const passed = results.filter(Boolean).length
+  console.log(`${passed}/${results.length} passed`)
+  if (passed < results.length) process.exit(1)
 }
 
 main().catch((err) => {
-  console.error('  ❌ Could not connect to server. Is it running? (npm run server)\n')
+  console.error('could not connect to server — is it running? (npm run server)')
   console.error(err.message)
   process.exit(1)
 })

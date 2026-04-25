@@ -16,13 +16,19 @@ declare global {
 
 // ── Replay protection ────────────────────────────────────────────
 
-// In-memory replay cache. For multi-process setups, swap with Redis + TTL.
-const usedEventIds = new Set<string>()
+// In-memory replay cache: event_id -> expiration_timestamp_ms
+// For multi-process setups, swap with Redis + TTL.
+const usedEventIds = new Map<string, number>()
 
-const PRUNE_INTERVAL_MS = 5 * 60 * 1000
+const PRUNE_INTERVAL_MS = 60 * 1000
 
 setInterval(() => {
-  usedEventIds.clear()
+  const now = Date.now()
+  for (const [id, expiresAt] of usedEventIds.entries()) {
+    if (now >= expiresAt) {
+      usedEventIds.delete(id)
+    }
+  }
 }, PRUNE_INTERVAL_MS).unref()
 
 // ── Middleware ────────────────────────────────────────────────────
@@ -76,7 +82,9 @@ export function nip98Middleware(options: Nip98MiddlewareOptions) {
       return
     }
 
-    usedEventIds.add(event.id)
+    // Cache the event id until it naturally expires out of the time window
+    const expirationMs = (event.created_at + windowSeconds) * 1000
+    usedEventIds.set(event.id, expirationMs)
 
     req.pubkey = result.pubkey
 

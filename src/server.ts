@@ -5,6 +5,7 @@ const PORT = 3939
 const BASE_URL = `http://localhost:${PORT}`
 
 const app = express()
+app.set('json spaces', 2)
 app.use(express.json({
   // Capture raw body for NIP-98 payload hash verification
   verify: (req, _res, buf) => {
@@ -12,7 +13,7 @@ app.use(express.json({
   },
 }))
 
-// ── Public routes (no auth) ──────────────────────────────────────
+// Public routes
 
 app.get('/', (_req, res) => {
   res.json({
@@ -26,7 +27,7 @@ app.get('/', (_req, res) => {
   })
 })
 
-// ── Protected routes (NIP-98 required) ───────────────────────────
+// Protected routes (NIP-98 required)
 
 app.use('/api/admin', nip98Middleware({ baseUrl: BASE_URL }))
 
@@ -50,14 +51,10 @@ app.post('/api/admin/settings', (req, res) => {
   })
 })
 
-// ── Start ────────────────────────────────────────────────────────
-
 app.listen(PORT, () => {
-  console.log(`\n  NIP-98 Auth Demo Server`)
-  console.log(`  ──────────────────────`)
-  console.log(`  Listening on ${BASE_URL}`)
-  console.log(`  Public:    GET ${BASE_URL}/`)
-  console.log(`  Protected: GET ${BASE_URL}/api/admin/stats`)
-  console.log(`  Protected: POST ${BASE_URL}/api/admin/settings`)
-  console.log(`\n  Run "npm run test-client" in another terminal to send authenticated requests.\n`)
+  console.log(`NIP-98 auth server listening on ${BASE_URL}`)
+  console.log(`Routes:`)
+  console.log(`  GET  /                    (public)`)
+  console.log(`  GET  /api/admin/stats     (protected)`)
+  console.log(`  POST /api/admin/settings  (protected)`)
 })
